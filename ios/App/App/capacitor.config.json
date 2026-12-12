@@ -1,0 +1,13 @@
+{
+	"appId": "be.heytaxi.driver",
+	"appName": "HEYTAXI DRIVER",
+	"webDir": "www",
+	"server": {
+		"url": "https://heytaxibelgium.lovable.app",
+		"cleartext": false
+	},
+	"ios": {
+		"contentInset": "never"
+	},
+	"packageClassList": []
+}

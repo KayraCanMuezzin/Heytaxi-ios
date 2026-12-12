@@ -13,13 +13,23 @@ workflows:
     scripts:
       - name: Imza ayarlari
         script: xcode-project use-profiles
+      - name: Paket bagimliliklari
+        script: |
+          set -o pipefail
+          xcodebuild -resolvePackageDependencies -project ios/App/App.xcodeproj -scheme App 2>&1 | tee package-resolution.log
       - name: Surum numarasi
         script: |
           sed -i '' "s/CURRENT_PROJECT_VERSION = [^;]*;/CURRENT_PROJECT_VERSION = $BUILD_NUMBER;/g" ios/App/App.xcodeproj/project.pbxproj
       - name: iPhone paketi (.ipa)
-        script: xcode-project build-ipa --project "ios/App/App.xcodeproj" --scheme "App"
+        script: |
+          set -o pipefail
+          xcode-project build-ipa --project "ios/App/App.xcodeproj" --scheme "App" --archive-flags="-destination 'generic/platform=iOS'" 2>&1 | tee heytaxi-build.log
+          
     artifacts:
       - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - heytaxi-build.log
+      - package-resolution.log
     publishing:
       app_store_connect:
         auth: integration

@@ -19,7 +19,7 @@ workflows:
           xcodebuild -resolvePackageDependencies -project ios/App/App.xcodeproj -scheme App 2>&1 | tee package-resolution.log
       - name: Surum numarasi
         script: |
-          sed -i '' "s/CURRENT_PROJECT_VERSION = [^;]*;/CURRENT_PROJECT_VERSION = $BUILD_NUMBER;/g" ios/App/App.xcodeproj/project.pbxproj
+          sed -i '' "s/CURRENT_PROJECT_VERSION = [^;]*;/CURRENT_PROJECT_VERSION = $((BUILD_NUMBER + 10));/g" ios/App/App.xcodeproj/project.pbxproj
       - name: iPhone paketi (.ipa)
         script: |
           set -o pipefail

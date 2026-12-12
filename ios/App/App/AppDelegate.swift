@@ -1,49 +1,100 @@
 import UIKit
 import Capacitor
+import UserNotifications
 
 @UIApplicationMain
-class AppDelegate: UIResponder, UIApplicationDelegate {
-
+class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        UNUserNotificationCenter.current().delegate = self
         return true
     }
 
-    func applicationWillResignActive(_ application: UIApplication) {
-        // Sent when the application is about to move from active to inactive state. This can occur for certain types of temporary interruptions (such as an incoming phone call or SMS message) or when the user quits the application and it begins the transition to the background state.
-        // Use this method to pause ongoing tasks, disable timers, and invalidate graphics rendering callbacks. Games should use this method to pause the game.
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        UserDefaults.standard.set(token, forKey: "heytaxi.apns.token")
+        HeyTaxiPushPlugin.active?.notifyListeners("registration", data: ["token": token], retainUntilConsumed: true)
     }
 
-    func applicationDidEnterBackground(_ application: UIApplication) {
-        // Use this method to release shared resources, save user data, invalidate timers, and store enough application state information to restore your application to its current state in case it is terminated later.
-        // If your application supports background execution, this method is called instead of applicationWillTerminate: when the user quits.
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        UserDefaults.standard.removeObject(forKey: "heytaxi.apns.token")
+        HeyTaxiPushPlugin.active?.notifyListeners("registrationError", data: ["message": "registration-failed"], retainUntilConsumed: true)
     }
 
-    func applicationWillEnterForeground(_ application: UIApplication) {
-        // Called as part of the transition from the background to the active state; here you can undo many of the changes made on entering the background.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let content = notification.request.content
+        if let id = content.userInfo["announcementId"] as? String {
+            HeyTaxiPushPlugin.active?.notifyListeners("received", data: ["announcementId": id, "title": content.title, "body": content.body], retainUntilConsumed: true)
+        }
+        // HEYTAXI shows its own compact foreground strip, not a second iOS banner.
+        completionHandler([])
     }
 
-    func applicationDidBecomeActive(_ application: UIApplication) {
-        // Restart any tasks that were paused (or not yet started) while the application was inactive. If the application was previously in the background, optionally refresh the user interface.
-    }
-
-    func applicationWillTerminate(_ application: UIApplication) {
-        // Called when the application is about to terminate. Save data if appropriate. See also applicationDidEnterBackground:.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let id = response.notification.request.content.userInfo["announcementId"] as? String {
+            UserDefaults.standard.set(id, forKey: "heytaxi.apns.pending")
+            HeyTaxiPushPlugin.active?.notifyListeners("action", data: ["announcementId": id], retainUntilConsumed: true)
+        }
+        completionHandler()
     }
 
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        // Called when the app was launched with a url. Feel free to add additional processing here,
-        // but if you want the App API to support tracking app url opens, make sure to keep this call
         return ApplicationDelegateProxy.shared.application(app, open: url, options: options)
     }
 
     func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
-        // Called when the app was launched with an activity, including Universal Links.
-        // Feel free to add additional processing here, but if you want the App API to support
-        // tracking app url opens, make sure to keep this call
         return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
     }
+}
 
+class HeyTaxiViewController: CAPBridgeViewController {
+    override func capacitorDidLoad() {
+        bridge?.registerPluginInstance(HeyTaxiPushPlugin())
+    }
+}
+
+@objc(HeyTaxiPushPlugin)
+public class HeyTaxiPushPlugin: CAPPlugin, CAPBridgedPlugin {
+    static weak var active: HeyTaxiPushPlugin?
+    public let identifier = "HeyTaxiPushPlugin"
+    public let jsName = "HeyTaxiPush"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "enable", returnType: CAPPluginReturnPromise)
+    ]
+
+    public override func load() { HeyTaxiPushPlugin.active = self }
+
+    private func resolveState(_ call: CAPPluginCall) {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let permission: String
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral: permission = "granted"
+            case .denied: permission = "denied"
+            default: permission = "prompt"
+            }
+            DispatchQueue.main.async {
+                let pending = UserDefaults.standard.string(forKey: "heytaxi.apns.pending") ?? ""
+                UserDefaults.standard.removeObject(forKey: "heytaxi.apns.pending")
+                call.resolve([
+                    "permission": permission,
+                    "token": permission == "granted" ? UserDefaults.standard.string(forKey: "heytaxi.apns.token") ?? "" : "",
+                    "pendingId": pending
+                ])
+            }
+        }
+    }
+
+    @objc func getState(_ call: CAPPluginCall) { resolveState(call) }
+
+    @objc func enable(_ call: CAPPluginCall) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { granted, error in
+            if error != nil { call.reject("notification-permission-failed"); return }
+            DispatchQueue.main.async {
+                if granted { UIApplication.shared.registerForRemoteNotifications() }
+                self.resolveState(call)
+            }
+        }
+    }
 }
